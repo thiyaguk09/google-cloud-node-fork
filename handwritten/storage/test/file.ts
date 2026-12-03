@@ -12,11 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import {describe, it, before, beforeEach, afterEach} from 'mocha';
+import {describe, it, before, after, beforeEach, afterEach} from 'mocha';
 import assert from 'assert';
 import {
   Bucket,
   CRC32C,
+  CreateReadStreamOptions,
+  CreateWriteStreamOptions,
   File,
   GaxiosError,
   GaxiosOptionsPrepared,
@@ -116,7 +118,12 @@ describe('File', () => {
   // md5 hash of 'test data'
   const MD5_HASH = '63M6AMDJ0zbmVpGjerVCkw==';
 
+  let savedSuiteUniverseEnv: string | undefined;
+  let savedUniverseEnv: string | undefined;
+
   before(() => {
+    savedSuiteUniverseEnv = process.env.GOOGLE_CLOUD_UNIVERSE_DOMAIN;
+    delete process.env.GOOGLE_CLOUD_UNIVERSE_DOMAIN;
     sandbox = createSandbox();
     STORAGE = new Storage({projectId: PROJECT_ID});
     storageTransport = sandbox.createStubInstance(StorageTransport);
@@ -127,7 +134,17 @@ describe('File', () => {
     }).File;
   });
 
+  after(() => {
+    if (savedSuiteUniverseEnv === undefined) {
+      delete process.env.GOOGLE_CLOUD_UNIVERSE_DOMAIN;
+    } else {
+      process.env.GOOGLE_CLOUD_UNIVERSE_DOMAIN = savedSuiteUniverseEnv;
+    }
+  });
+
   beforeEach(() => {
+    savedUniverseEnv = process.env.GOOGLE_CLOUD_UNIVERSE_DOMAIN;
+    delete process.env.GOOGLE_CLOUD_UNIVERSE_DOMAIN;
     BUCKET = new Bucket(STORAGE, 'bucket-name');
 
     file = new File(BUCKET, FILE_NAME);
@@ -139,6 +156,11 @@ describe('File', () => {
     createGunzipOverride = null;
     pipelineOverride = null;
     sandbox.restore();
+    if (savedUniverseEnv === undefined) {
+      delete process.env.GOOGLE_CLOUD_UNIVERSE_DOMAIN;
+    } else {
+      process.env.GOOGLE_CLOUD_UNIVERSE_DOMAIN = savedUniverseEnv;
+    }
   });
 
   describe('initialization', () => {
@@ -1185,6 +1207,12 @@ describe('File', () => {
           [GCCL_GCS_CMD_KEY]: expected,
         })
         .resume();
+    });
+
+    it('should pass highWaterMark to the returned stream', () => {
+      const options: CreateReadStreamOptions = {highWaterMark: 12345};
+      const stream = file.createReadStream(options);
+      assert.strictEqual(stream.readableHighWaterMark, 12345);
     });
 
     describe('authenticating', () => {
@@ -2280,6 +2308,46 @@ describe('File', () => {
       writable.write('data');
     });
 
+    it('should set highWaterMark on the returned stream', () => {
+      const options: CreateWriteStreamOptions = {highWaterMark: 12345};
+      const writable = file.createWriteStream(options);
+      assert.strictEqual(writable.writableHighWaterMark, 12345);
+    });
+
+    it('should propagate highWaterMark to resumable upload', done => {
+      const highWaterMark = 12345;
+      const options: CreateWriteStreamOptions = {
+        highWaterMark,
+        resumable: true,
+      };
+
+      file.startResumableUpload_ = sandbox.stub().callsFake((_dup, opts) => {
+        assert.strictEqual(opts.highWaterMark, highWaterMark);
+        done();
+      });
+
+      const writable = file.createWriteStream(options);
+      assert.strictEqual(writable.writableHighWaterMark, highWaterMark);
+      writable.write('data');
+    });
+
+    it('should propagate highWaterMark to simple upload', done => {
+      const highWaterMark = 12345;
+      const options: CreateWriteStreamOptions = {
+        highWaterMark,
+        resumable: false,
+      };
+
+      file.startSimpleUpload_ = sandbox.stub().callsFake((_dup, opts) => {
+        assert.strictEqual(opts.highWaterMark, highWaterMark);
+        done();
+      });
+
+      const writable = file.createWriteStream(options);
+      assert.strictEqual(writable.writableHighWaterMark, highWaterMark);
+      writable.write('data');
+    });
+
     it('should not load credentials before a resumable upload', done => {
       const getClient = sandbox.stub().rejects(new Error('no credentials'));
       sandbox.define(file.storageTransport, 'authClient', {getClient});
@@ -2289,7 +2357,6 @@ describe('File', () => {
         assert.strictEqual(getClient.called, false);
         done();
       });
-
       writable.write('data');
     });
 
@@ -4315,6 +4382,26 @@ describe('File', () => {
       assert.strictEqual(gaxiosStub.called, false);
     });
 
+    it('should include custom-endpoint guidance hint when only apiEndpoint is set', async () => {
+      gaxiosStub.resolves({data: {}});
+      const storage = new Storage({
+        projectId: PROJECT_ID,
+        apiEndpoint: `https://storage.${OTHER_UNIVERSE_CREDENTIALS.universe_domain}`,
+        credentials: OTHER_UNIVERSE_CREDENTIALS,
+      });
+      const otherFile = new File(new Bucket(storage, 'bucket-name'), FILE_NAME);
+
+      await assert.rejects(otherFile.isPublic(), (err: Error) => {
+        assert.match(err.message, MISMATCH);
+        assert.match(
+          err.message,
+          /Setting apiEndpoint does not configure the universe domain; also set universeDomain or GOOGLE_CLOUD_UNIVERSE_DOMAIN alongside apiEndpoint\./,
+        );
+        return true;
+      });
+      assert.strictEqual(gaxiosStub.called, false);
+    });
+
     it('should send the request when no credentials are found', async () => {
       gaxiosStub.resolves({data: {}});
       const storage = new Storage({projectId: PROJECT_ID});
@@ -5922,6 +6009,18 @@ describe('File', () => {
         file.startResumableUpload_(duplexify(), options);
       });
 
+      it('should pass highWaterMark to the upload stream', done => {
+        const dup = duplexify();
+        const highWaterMark = 12345;
+
+        dup.setWritable = (stream: Duplex) => {
+          assert.strictEqual(stream.writableHighWaterMark, highWaterMark);
+          done();
+        };
+
+        file.startResumableUpload_(dup, {highWaterMark});
+      });
+
       it('should emit the response', done => {
         const resp = {};
         const uploadStream = new PassThrough();
@@ -6180,6 +6279,36 @@ describe('File', () => {
         .resolves({});
 
       await file.startSimpleUpload_(duplexify(), options);
+    });
+
+    it('should pass highWaterMark if set', () => {
+      const options: CreateWriteStreamOptions = {
+        highWaterMark: 12345,
+      };
+      const dup = duplexify();
+      let setWritableStream: Duplex | undefined;
+      dup.setWritable = sandbox.stub().callsFake((stream: Duplex) => {
+        setWritableStream = stream;
+      });
+      const makeRequestStub = sandbox
+        .stub()
+        .callsFake((options_: StorageRequestOptions) => {
+          const mediaPart = options_.multipart?.[1];
+          assert.strictEqual(mediaPart?.content, setWritableStream);
+          assert.strictEqual(
+            setWritableStream?.writableHighWaterMark,
+            options.highWaterMark,
+          );
+          assert.strictEqual(
+            setWritableStream?.readableHighWaterMark,
+            options.highWaterMark,
+          );
+          return Promise.resolve({} as GaxiosResponse);
+        });
+      file.storageTransport.makeRequest = makeRequestStub;
+
+      file.startSimpleUpload_(dup, options);
+      assert.strictEqual(makeRequestStub.calledOnce, true);
     });
 
     describe('request', () => {
