@@ -81,7 +81,6 @@ import {
   Gaxios,
   GaxiosError,
   GaxiosInterceptor,
-  GaxiosOptions,
   GaxiosOptionsPrepared,
   GaxiosResponse,
 } from 'gaxios';
@@ -2049,6 +2048,7 @@ class File extends ServiceObject<File, FileMetadata> {
         retryOptions: retryOptions,
         params: options?.preconditionOpts || this.instancePreconditionOpts,
         universeDomain: this.bucket.storage.universeDomain,
+        showCustomEndpointHint: this.storage.showCustomEndpointHint,
         useAuthWithCustomEndpoint: this.storage.useAuthWithCustomEndpoint,
         [GCCL_GCS_CMD_KEY]: options[GCCL_GCS_CMD_KEY],
       },
@@ -2314,6 +2314,7 @@ class File extends ServiceObject<File, FileMetadata> {
           await assertUniverseDomain(
             this.storageTransport.authClient,
             this.storage.universeDomain,
+            {showCustomEndpointHint: this.storage.showCustomEndpointHint},
           );
         }
 
@@ -2489,42 +2490,9 @@ class File extends ServiceObject<File, FileMetadata> {
       options,
     );
 
-    const reqOpts: GaxiosOptions = {
-      ...options,
-      responseType: 'text',
-      validateStatus: (status: number) => {
-        return (
-          (status >= 200 && status < 300) || status === 404 || status === 403
-        );
-      },
-    };
-
     const promise = (async (): Promise<[GaxiosResponse]> => {
-      let respTuple: [GaxiosResponse];
       try {
-        respTuple = await super.delete(reqOpts);
-        const resp = respTuple[0];
-
-        if (resp.data && typeof resp.data.resume === 'function') {
-          resp.data.resume();
-        }
-
-        if (resp.status === 404) {
-          if (options.ignoreNotFound) {
-            return respTuple;
-          }
-          const err: Error & {code?: number} = new Error('Not Found');
-          err.code = 404;
-          throw err;
-        }
-
-        if (resp.status === 403) {
-          const err: Error & {code?: number} = new Error('Permission Denied');
-          err.code = 403;
-          throw err;
-        }
-
-        return respTuple;
+        return await super.delete(options);
       } finally {
         this.storage.retryOptions.autoRetry = this.instanceRetryValue;
       }
@@ -3097,6 +3065,7 @@ class File extends ServiceObject<File, FileMetadata> {
       this.storage.universeDomain,
       policyBase64,
       options.signingEndpoint,
+      {showCustomEndpointHint: this.storage.showCustomEndpointHint},
     ).then(
       // eslint-disable-next-line promise/always-return
       signature => {
@@ -3288,6 +3257,9 @@ class File extends ServiceObject<File, FileMetadata> {
           this.storage.universeDomain,
           policyBase64,
           options.signingEndpoint,
+          {
+            showCustomEndpointHint: this.storage.showCustomEndpointHint,
+          },
         );
         const signatureHex = Buffer.from(signature, 'base64').toString('hex');
         const universe = this.parent.storage.universeDomain;
@@ -3650,6 +3622,7 @@ class File extends ServiceObject<File, FileMetadata> {
         await assertUniverseDomainIfKnown(
           this.storageTransport.authClient,
           this.storage.universeDomain,
+          {showCustomEndpointHint: this.storage.showCustomEndpointHint},
         );
         await gaxios.request({
           method: 'GET',
@@ -4800,6 +4773,7 @@ class File extends ServiceObject<File, FileMetadata> {
       chunkSize: options?.chunkSize,
       highWaterMark: options?.highWaterMark,
       universeDomain: this.bucket.storage.universeDomain,
+      showCustomEndpointHint: this.storage.showCustomEndpointHint,
       useAuthWithCustomEndpoint: this.storage.useAuthWithCustomEndpoint,
       [GCCL_GCS_CMD_KEY]: options[GCCL_GCS_CMD_KEY],
     };

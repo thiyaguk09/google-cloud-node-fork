@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import {describe, it, before, beforeEach, afterEach} from 'mocha';
+import {describe, it, before, after, beforeEach, afterEach} from 'mocha';
 import assert from 'assert';
 import {
   Bucket,
@@ -116,7 +116,12 @@ describe('File', () => {
   // md5 hash of 'test data'
   const MD5_HASH = '63M6AMDJ0zbmVpGjerVCkw==';
 
+  let savedSuiteUniverseEnv: string | undefined;
+  let savedUniverseEnv: string | undefined;
+
   before(() => {
+    savedSuiteUniverseEnv = process.env.GOOGLE_CLOUD_UNIVERSE_DOMAIN;
+    delete process.env.GOOGLE_CLOUD_UNIVERSE_DOMAIN;
     sandbox = createSandbox();
     STORAGE = new Storage({projectId: PROJECT_ID});
     storageTransport = sandbox.createStubInstance(StorageTransport);
@@ -127,7 +132,17 @@ describe('File', () => {
     }).File;
   });
 
+  after(() => {
+    if (savedSuiteUniverseEnv === undefined) {
+      delete process.env.GOOGLE_CLOUD_UNIVERSE_DOMAIN;
+    } else {
+      process.env.GOOGLE_CLOUD_UNIVERSE_DOMAIN = savedSuiteUniverseEnv;
+    }
+  });
+
   beforeEach(() => {
+    savedUniverseEnv = process.env.GOOGLE_CLOUD_UNIVERSE_DOMAIN;
+    delete process.env.GOOGLE_CLOUD_UNIVERSE_DOMAIN;
     BUCKET = new Bucket(STORAGE, 'bucket-name');
 
     file = new File(BUCKET, FILE_NAME);
@@ -139,6 +154,11 @@ describe('File', () => {
     createGunzipOverride = null;
     pipelineOverride = null;
     sandbox.restore();
+    if (savedUniverseEnv === undefined) {
+      delete process.env.GOOGLE_CLOUD_UNIVERSE_DOMAIN;
+    } else {
+      process.env.GOOGLE_CLOUD_UNIVERSE_DOMAIN = savedUniverseEnv;
+    }
   });
 
   describe('initialization', () => {
@@ -190,62 +210,170 @@ describe('File', () => {
     });
 
     describe('delete', () => {
-      it('should set the correct query string with options', async done => {
+      let localStorage: Storage;
+      let localBucket: Bucket;
+      let localFile: File;
+
+      beforeEach(() => {
+        localStorage = new Storage({projectId: PROJECT_ID});
+        localBucket = new Bucket(localStorage, 'bucket-name');
+        localFile = new File(localBucket, FILE_NAME);
+      });
+
+      it('should set the correct query string with options and omit transport options', async () => {
         const options = {
           generation: 2,
           userProject: 'user-project',
-          preconditionOpts: {
-            ifGenerationMatch: 100,
-            ifGenerationNotMatch: 100,
-            ifMetagenerationMatch: 100,
-            ifMetagenerationNotMatch: 100,
-          },
+          ifGenerationMatch: 100,
+          ifGenerationNotMatch: 101,
+          ifMetagenerationMatch: 102,
+          ifMetagenerationNotMatch: 103,
         };
+        const apiResponse = {status: 204, data: ''} as GaxiosResponse;
 
-        STORAGE.storageTransport.makeRequest = sandbox
-          .stub()
-          .callsFake(reqOpts => {
-            assert.strictEqual(reqOpts.method, 'DELETE');
-            assert.strictEqual(
-              reqOpts.url,
-              '/storage/v1/b/bucket-name/o/file-name.png',
-            );
-            assert.deepStrictEqual(
-              reqOpts.queryParameters.generation,
-              options.generation,
-            );
-            assert.deepStrictEqual(
-              reqOpts.queryParameters.userProject,
-              options.userProject,
-            );
-            assert.deepStrictEqual(
-              reqOpts.queryParameters.preconditionOpts.ifGenerationMatch,
-              options.preconditionOpts.ifGenerationMatch,
-            );
-            assert.deepStrictEqual(
-              reqOpts.queryParameters.preconditionOpts.ifGenerationNotMatch,
-              options.preconditionOpts.ifGenerationNotMatch,
-            );
-            assert.deepStrictEqual(
-              reqOpts.queryParameters.preconditionOpts.ifMetagenerationMatch,
-              options.preconditionOpts.ifMetagenerationMatch,
-            );
-            assert.deepStrictEqual(
-              reqOpts.queryParameters.preconditionOpts.ifMetagenerationNotMatch,
-              options.preconditionOpts.ifMetagenerationNotMatch,
-            );
-            done();
-            return Promise.resolve({data: {}});
+        const makeRequestStub = sandbox
+          .stub(localStorage.storageTransport, 'makeRequest')
+          .callsFake((reqOpts, cb) => {
+            cb?.(null, null, apiResponse);
+            return Promise.resolve(apiResponse);
           });
-        await file.delete(options);
+
+        const [resp] = await localFile.delete(options);
+        assert.strictEqual(resp, apiResponse);
+        assert.strictEqual(makeRequestStub.calledOnce, true);
+
+        const reqOpts = makeRequestStub.firstCall.args[0];
+        assert.strictEqual(reqOpts.method, 'DELETE');
+        assert.strictEqual(
+          reqOpts.url,
+          '/storage/v1/b/bucket-name/o/file-name.png',
+        );
+        assert.deepStrictEqual(reqOpts.queryParameters, options);
+        assert.strictEqual('responseType' in reqOpts.queryParameters!, false);
+        assert.strictEqual('validateStatus' in reqOpts.queryParameters!, false);
       });
 
-      it('should return an error if the request fails', async () => {
+      it('should not include responseType or validateStatus in the outgoing request URL', async () => {
+        const apiResponse = {status: 204, data: ''} as GaxiosResponse;
+        const options = {
+          ifGenerationMatch: 100,
+          userProject: 'user-project',
+          ignoreNotFound: true,
+        };
+        sandbox
+          .stub(localStorage.storageTransport.authClient, 'getClient')
+          .resolves();
+        const requestStub = sandbox
+          .stub(localStorage.storageTransport.authClient, 'request')
+          .resolves(apiResponse);
+
+        await localFile.delete(options);
+
+        assert.strictEqual(options.ignoreNotFound, true);
+        assert.strictEqual(requestStub.calledOnce, true);
+        const gaxiosOpts = requestStub.firstCall.args[0];
+        const params = gaxiosOpts.params as Record<string, unknown>;
+        assert.strictEqual(
+          gaxiosOpts.url,
+          'https://storage.googleapis.com/storage/v1/b/bucket-name/o/file-name.png',
+        );
+        assert.strictEqual(params.ifGenerationMatch, 100);
+        assert.strictEqual(params.userProject, 'user-project');
+        assert.strictEqual('responseType' in params, false);
+        assert.strictEqual('validateStatus' in params, false);
+        assert.strictEqual('ignoreNotFound' in params, false);
+      });
+
+      it('should resolve without error on 404 when ignoreNotFound is true', async () => {
+        const notFoundResponse = {status: 404, data: {}} as GaxiosResponse;
+        const error = new GaxiosError(
+          'Not Found',
+          {} as GaxiosOptionsPrepared,
+          notFoundResponse,
+        );
+        sandbox
+          .stub(localStorage.storageTransport.authClient, 'getClient')
+          .resolves();
+        sandbox
+          .stub(localStorage.storageTransport.authClient, 'request')
+          .rejects(error);
+
+        const [resp] = await localFile.delete({ignoreNotFound: true});
+        assert.strictEqual(resp, notFoundResponse);
+        assert.strictEqual(localStorage.retryOptions.autoRetry, true);
+      });
+
+      it('should resolve without error on 404 without response when ignoreNotFound is true', async () => {
+        const error = new GaxiosError('Not Found', {} as GaxiosOptionsPrepared);
+        error.status = 404;
+        sandbox
+          .stub(localStorage.storageTransport.authClient, 'getClient')
+          .resolves();
+        sandbox
+          .stub(localStorage.storageTransport.authClient, 'request')
+          .rejects(error);
+
+        const [resp] = await localFile.delete({ignoreNotFound: true});
+        assert.strictEqual(resp, undefined);
+        assert.strictEqual(localStorage.retryOptions.autoRetry, true);
+      });
+
+      it('should resolve without error on 404 when ignoreNotFound is true with callback', done => {
+        const notFoundResponse = {status: 404, data: {}} as GaxiosResponse;
+        const error = new GaxiosError(
+          'Not Found',
+          {} as GaxiosOptionsPrepared,
+          notFoundResponse,
+        );
+        sandbox
+          .stub(localStorage.storageTransport.authClient, 'getClient')
+          .resolves();
+        sandbox
+          .stub(localStorage.storageTransport.authClient, 'request')
+          .rejects(error);
+
+        localFile.delete({ignoreNotFound: true}, (err, resp) => {
+          assert.ifError(err);
+          assert.strictEqual(resp, notFoundResponse);
+          assert.strictEqual(localStorage.retryOptions.autoRetry, true);
+          done();
+        });
+      });
+
+      it('should reject on 404 when ignoreNotFound is not set', async () => {
+        const notFoundResponse = {status: 404, data: {}} as GaxiosResponse;
+        const error = new GaxiosError(
+          'Not Found',
+          {} as GaxiosOptionsPrepared,
+          notFoundResponse,
+        );
+        sandbox
+          .stub(localStorage.storageTransport.authClient, 'getClient')
+          .resolves();
+        sandbox
+          .stub(localStorage.storageTransport.authClient, 'request')
+          .rejects(error);
+
+        await assert.rejects(
+          localFile.delete(),
+          (err: Error & {code?: number}) => {
+            assert.strictEqual(err.code, 404);
+            return true;
+          },
+        );
+        assert.strictEqual(localStorage.retryOptions.autoRetry, true);
+      });
+
+      it('should return an error if the request fails', done => {
         const error = new GaxiosError('err', {} as GaxiosOptionsPrepared);
 
-        STORAGE.storageTransport.makeRequest = sandbox.stub().rejects(error);
-        await file.delete((err: GaxiosError | null) => {
+        sandbox
+          .stub(localStorage.storageTransport, 'makeRequest')
+          .rejects(error);
+        localFile.delete((err: Error | null) => {
           assert.strictEqual(err, error);
+          assert.strictEqual(localStorage.retryOptions.autoRetry, true);
+          done();
         });
       });
     });
@@ -4312,6 +4440,26 @@ describe('File', () => {
       const otherFile = new File(new Bucket(storage, 'bucket-name'), FILE_NAME);
 
       await assert.rejects(otherFile.isPublic(), MISMATCH);
+      assert.strictEqual(gaxiosStub.called, false);
+    });
+
+    it('should include custom-endpoint guidance hint when only apiEndpoint is set', async () => {
+      gaxiosStub.resolves({data: {}});
+      const storage = new Storage({
+        projectId: PROJECT_ID,
+        apiEndpoint: `https://storage.${OTHER_UNIVERSE_CREDENTIALS.universe_domain}`,
+        credentials: OTHER_UNIVERSE_CREDENTIALS,
+      });
+      const otherFile = new File(new Bucket(storage, 'bucket-name'), FILE_NAME);
+
+      await assert.rejects(otherFile.isPublic(), (err: Error) => {
+        assert.match(err.message, MISMATCH);
+        assert.match(
+          err.message,
+          /Setting apiEndpoint does not configure the universe domain; also set universeDomain or GOOGLE_CLOUD_UNIVERSE_DOMAIN alongside apiEndpoint\./,
+        );
+        return true;
+      });
       assert.strictEqual(gaxiosStub.called, false);
     });
 
