@@ -99,6 +99,59 @@ export function qsStringify(qs: querystring.ParsedUrlQueryInput): string {
   });
 }
 
+/**
+ * Validates that a caller-supplied resource identifier is a non-empty string
+ * and not a dot-only relative path segment (`.` or `..`).
+ * @internal
+ */
+export function validatePathSegment(
+  value: unknown,
+  label: string,
+  emptyMessage?: string,
+): string {
+  if (typeof value !== 'string' || value.length === 0) {
+    throw new Error(emptyMessage ?? `A valid ${label} must be provided.`);
+  }
+  if (value === '.' || value === '..') {
+    throw new Error(
+      `Invalid ${label}: "${value}" cannot be a dot-only path segment.`,
+    );
+  }
+  return value;
+}
+
+/**
+ * Validates and percent-encodes a single URL path segment.
+ * @internal
+ */
+export function encodePathSegment(
+  value: unknown,
+  label: string,
+  emptyMessage?: string,
+): string {
+  return encodeURIComponent(validatePathSegment(value, label, emptyMessage));
+}
+
+/**
+ * Validates an already percent-encoded URL path segment (such as `File#id`)
+ * without double-encoding it, rejecting empty values, dot-only segments, or
+ * unencoded URL delimiters (`/`, `?`, `#`).
+ * @internal
+ */
+export function validatePreEncodedPathSegment(
+  value: unknown,
+  label: string,
+  emptyMessage?: string,
+): string {
+  const validated = validatePathSegment(value, label, emptyMessage);
+  if (/[/?#]/.test(validated)) {
+    throw new Error(
+      `Invalid ${label}: "${validated}" contains unencoded URL delimiters.`,
+    );
+  }
+  return validated;
+}
+
 export function objectKeyToLowercase<T>(object: {[key: string]: T}) {
   const newObj: {[key: string]: T} = {};
   for (let key of Object.keys(object)) {

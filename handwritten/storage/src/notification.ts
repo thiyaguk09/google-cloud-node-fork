@@ -16,7 +16,8 @@ import {BaseMetadata, Methods, ServiceObject} from './nodejs-common/index.js';
 import {ResponseBody} from './nodejs-common/util.js';
 import {promisifyAll} from '@google-cloud/promisify';
 
-import {Bucket} from './bucket.js';
+import {Bucket, BucketExceptionMessages} from './bucket.js';
+import {validatePathSegment} from './util.js';
 
 export interface DeleteNotificationOptions {
   userProject?: string;
@@ -128,6 +129,13 @@ export interface NotificationMetadata extends BaseMetadata {
  */
 class Notification extends ServiceObject<Notification, NotificationMetadata> {
   constructor(bucket: Bucket, id: string) {
+    const normalizedId = id === undefined || id === null ? '' : id.toString();
+    validatePathSegment(
+      normalizedId,
+      'notification ID',
+      BucketExceptionMessages.SUPPLY_NOTIFICATION_ID,
+    );
+
     const requestQueryObject: {
       ifGenerationMatch?: number;
       ifGenerationNotMatch?: number;
@@ -341,7 +349,7 @@ class Notification extends ServiceObject<Notification, NotificationMetadata> {
       storageTransport: bucket.storage.storageTransport,
       parent: bucket,
       baseUrl: '/notificationConfigs',
-      id: id.toString(),
+      id: normalizedId,
       createMethod: bucket.createNotification.bind(bucket),
       methods,
     });
