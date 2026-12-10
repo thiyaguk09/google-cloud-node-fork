@@ -32,9 +32,11 @@ import AsyncRetry from 'async-retry';
 import {randomUUID} from 'crypto';
 import {
   convertObjKeysToSnakeCase,
+  encodePathSegment,
   handleContextValidation,
   getMime,
   getPLimit,
+  validatePathSegment,
 } from './util.js';
 
 import {Acl, AclMetadata} from './acl.js';
@@ -56,6 +58,7 @@ import {
   PreconditionOptions,
   IdempotencyStrategy,
   BucketOptions,
+  StorageExceptionMessages,
 } from './storage.js';
 import {
   GetSignedUrlResponse,
@@ -924,8 +927,17 @@ class Bucket extends ServiceObject<Bucket, BucketMetadata> {
   constructor(storage: Storage, name: string, options?: BucketOptions) {
     options = options || {};
 
+    if (typeof name !== 'string') {
+      throw new Error(StorageExceptionMessages.BUCKET_NAME_REQUIRED);
+    }
+
     // Allow for "gs://"-style input, and strip any trailing slashes.
     name = name.replace(/^gs:\/\//, '').replace(/\/+$/, '');
+    validatePathSegment(
+      name,
+      'bucket name',
+      StorageExceptionMessages.BUCKET_NAME_REQUIRED,
+    );
 
     const requestQueryObject: {
       userProject?: string;
@@ -1845,7 +1857,11 @@ class Bucket extends ServiceObject<Bucket, BucketMetadata> {
           .makeRequest(
             {
               method: 'POST',
-              url: `/storage/v1/b/${this.name}/o/${encodeURIComponent(destinationFile.name)}/compose`,
+              url: `/storage/v1/b/${encodePathSegment(
+                this.name,
+                'bucket name',
+                StorageExceptionMessages.BUCKET_NAME_REQUIRED,
+              )}/o/${encodePathSegment(destinationFile.name, 'file name')}/compose`,
               maxRetries,
               body: JSON.stringify({
                 destination: {
@@ -2024,7 +2040,11 @@ class Bucket extends ServiceObject<Bucket, BucketMetadata> {
       .makeRequest<CreateChannel>(
         {
           method: 'POST',
-          url: `${this.baseUrl}/${this.name}/o/watch`,
+          url: `${this.baseUrl}/${encodePathSegment(
+            this.name,
+            'bucket name',
+            StorageExceptionMessages.BUCKET_NAME_REQUIRED,
+          )}/o/watch`,
           body: JSON.stringify(
             Object.assign(
               {
@@ -2219,7 +2239,11 @@ class Bucket extends ServiceObject<Bucket, BucketMetadata> {
       .makeRequest(
         {
           method: 'POST',
-          url: `${this.baseUrl}/${this.name}/notificationConfigs`,
+          url: `${this.baseUrl}/${encodePathSegment(
+            this.name,
+            'bucket name',
+            StorageExceptionMessages.BUCKET_NAME_REQUIRED,
+          )}/notificationConfigs`,
           body: JSON.stringify(convertObjKeysToSnakeCase(body)),
           queryParameters: query as unknown as StorageQueryParameters,
           retry: false,
@@ -3066,7 +3090,11 @@ class Bucket extends ServiceObject<Bucket, BucketMetadata> {
     this.storageTransport
       .makeRequest<GetFilesResponseData>(
         {
-          url: `${this.baseUrl}/${this.name}/o`,
+          url: `${this.baseUrl}/${encodePathSegment(
+            this.name,
+            'bucket name',
+            StorageExceptionMessages.BUCKET_NAME_REQUIRED,
+          )}/o`,
           queryParameters: query as unknown as StorageQueryParameters,
         },
         (err, data, resp) => {
@@ -3265,7 +3293,11 @@ class Bucket extends ServiceObject<Bucket, BucketMetadata> {
     this.storageTransport
       .makeRequest<GetNotificationsResponseData>(
         {
-          url: `${this.baseUrl}/${this.name}/notificationConfigs`,
+          url: `${this.baseUrl}/${encodePathSegment(
+            this.name,
+            'bucket name',
+            StorageExceptionMessages.BUCKET_NAME_REQUIRED,
+          )}/notificationConfigs`,
           queryParameters: options as unknown as StorageQueryParameters,
         },
         (err, data, resp) => {
@@ -3497,7 +3529,11 @@ class Bucket extends ServiceObject<Bucket, BucketMetadata> {
       .makeRequest(
         {
           method: 'POST',
-          url: `${this.baseUrl}/${this.name}/lockRetentionPolicy`,
+          url: `${this.baseUrl}/${encodePathSegment(
+            this.name,
+            'bucket name',
+            StorageExceptionMessages.BUCKET_NAME_REQUIRED,
+          )}/lockRetentionPolicy`,
           queryParameters: {
             ifMetagenerationMatch: metageneration,
           },
@@ -3521,7 +3557,11 @@ class Bucket extends ServiceObject<Bucket, BucketMetadata> {
   async restore(options: RestoreOptions): Promise<Bucket> {
     const response = await this.storageTransport.makeRequest<Bucket>({
       method: 'POST',
-      url: `${this.baseUrl}/${this.name}/restore`,
+      url: `${this.baseUrl}/${encodePathSegment(
+        this.name,
+        'bucket name',
+        StorageExceptionMessages.BUCKET_NAME_REQUIRED,
+      )}/restore`,
       queryParameters: options as unknown as StorageQueryParameters,
     });
 
