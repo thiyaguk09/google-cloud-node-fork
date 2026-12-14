@@ -74,6 +74,7 @@ import {
   DeleteOptions,
   GetResponse,
   InstanceResponseCallback,
+  markPreEncodedId,
   Methods,
   SetMetadataOptions,
 } from './nodejs-common/service-object.js';
@@ -1197,6 +1198,7 @@ class File extends ServiceObject<File, FileMetadata> {
       id: encodeURIComponent(name),
       methods,
     });
+    markPreEncodedId(this);
 
     this.bucket = bucket;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any

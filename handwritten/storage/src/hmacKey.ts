@@ -23,7 +23,12 @@ import {
   BaseMetadata,
   SetMetadataOptions,
 } from './nodejs-common/service-object.js';
-import {IdempotencyStrategy, Storage} from './storage.js';
+import {
+  IdempotencyStrategy,
+  Storage,
+  StorageExceptionMessages,
+} from './storage.js';
+import {encodePathSegment, validatePathSegment} from './util.js';
 import {promisifyAll} from '@google-cloud/promisify';
 
 export interface HmacKeyOptions {
@@ -349,13 +354,21 @@ export class HmacKey extends ServiceObject<HmacKey, HmacKeyMetadata> {
       },
     } as Methods;
 
-    const projectId = (options && options.projectId) || storage.projectId;
+    validatePathSegment(
+      accessId,
+      'HMAC access ID',
+      StorageExceptionMessages.HMAC_ACCESS_ID,
+    );
+
+    const projectId =
+      options?.projectId !== undefined ? options.projectId : storage.projectId;
+    const encodedProjectId = encodePathSegment(projectId, 'project ID');
 
     super({
       storageTransport: storage.storageTransport,
       parent: storage,
       id: accessId,
-      baseUrl: `/storage/v1/projects/${projectId}/hmacKeys`,
+      baseUrl: `/storage/v1/projects/${encodedProjectId}/hmacKeys`,
       methods,
     });
 

@@ -20,6 +20,7 @@ import {Bucket, BucketMetadata} from './bucket.js';
 import {Channel} from './channel.js';
 import {File} from './file.js';
 import {
+  encodePathSegment,
   isCustomEndpoint,
   normalize,
   PROTOCOL_REGEX,
@@ -1380,14 +1381,16 @@ export class Storage {
       CreateHmacKeyCallback
     >(optionsOrCb, cb);
     const query = Object.assign({}, options, {serviceAccountEmail});
-    const projectId = query.projectId || this.projectId;
+    const projectId =
+      query.projectId !== undefined ? query.projectId : this.projectId;
     delete query.projectId;
+    const encodedProjectId = encodePathSegment(projectId, 'project ID');
 
     this.storageTransport
       .makeRequest<HmacKeyResourceResponse>(
         {
           method: 'POST',
-          url: `/storage/v1/projects/${projectId}/hmacKeys`,
+          url: `/storage/v1/projects/${encodedProjectId}/hmacKeys`,
           queryParameters: query as unknown as StorageQueryParameters,
           retry: false,
           responseType: 'json',
@@ -1654,8 +1657,10 @@ export class Storage {
   ): Promise<GetHmacKeysResponse> | void {
     const {options, callback} = normalize<GetHmacKeysOptions>(optionsOrCb, cb);
     const query = Object.assign({}, options);
-    const projectId = query.projectId || this.projectId;
+    const projectId =
+      query.projectId !== undefined ? query.projectId : this.projectId;
     delete query.projectId;
+    const encodedProjectId = encodePathSegment(projectId, 'project ID');
 
     this.storageTransport
       .makeRequest<{
@@ -1664,7 +1669,7 @@ export class Storage {
         items: HmacKeyMetadata[];
       }>(
         {
-          url: `/storage/v1/projects/${projectId}/hmacKeys`,
+          url: `/storage/v1/projects/${encodedProjectId}/hmacKeys`,
           responseType: 'json',
           queryParameters: query as unknown as StorageQueryParameters,
           method: 'GET',
@@ -1761,11 +1766,13 @@ export class Storage {
       cb,
     );
 
+    const encodedProjectId = encodePathSegment(this.projectId, 'project ID');
+
     this.storageTransport
       .makeRequest<ServiceAccount>(
         {
           method: 'GET',
-          url: `/storage/v1/projects/${this.projectId}/serviceAccount`,
+          url: `/storage/v1/projects/${encodedProjectId}/serviceAccount`,
           queryParameters: (options || {}) as StorageQueryParameters,
           responseType: 'json',
         },

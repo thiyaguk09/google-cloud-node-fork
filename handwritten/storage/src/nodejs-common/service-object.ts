@@ -16,6 +16,7 @@
 import {promisifyAll} from '@google-cloud/promisify';
 import {EventEmitter} from 'events';
 import {util} from './util.js';
+import {encodePathSegment, validatePreEncodedPathSegment} from '../util.js';
 import {StorageRequestOptions, StorageTransport} from '../storage-transport.js';
 import {
   GaxiosError,
@@ -24,6 +25,17 @@ import {
   GaxiosResponse,
 } from 'gaxios';
 import type {Bucket} from '../bucket.js';
+
+const PRE_ENCODED_IDS = new WeakSet<object>();
+
+/**
+ * Marks a `ServiceObject` instance whose `id` is already percent-encoded
+ * (e.g., `File#id`) so `ServiceObject` validates it without double-encoding.
+ * @internal
+ */
+export function markPreEncodedId(instance: object): void {
+  PRE_ENCODED_IDS.add(instance);
+}
 
 function isBucket(parent: unknown): parent is Bucket {
   if (!parent || typeof parent !== 'object') {
@@ -306,12 +318,7 @@ class ServiceObject<T, K extends BaseMetadata> extends EventEmitter {
     const methodConfig =
       (typeof this.methods.delete === 'object' && this.methods.delete) || {};
 
-    let url = `${this.baseUrl}/${this.id}`;
-    if (isBucket(this.parent)) {
-      // TODO: remove any suppression during follow up PR to improve type safety.
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      url = `${this.parent.baseUrl}/${(this.parent as any).id}${url}`;
-    }
+    const url = this.#buildRequestUrl();
 
     const req: StorageRequestOptions = {
       method: 'DELETE',
@@ -467,12 +474,7 @@ class ServiceObject<T, K extends BaseMetadata> extends EventEmitter {
         this.methods.getMetadata) ||
       {};
 
-    let url = `${this.baseUrl}/${this.id}`;
-    if (isBucket(this.parent)) {
-      // TODO: remove any suppression during follow up PR to improve type safety.
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      url = `${this.parent.baseUrl}/${(this.parent as any).id}${url}`;
-    }
+    const url = this.#buildRequestUrl();
 
     // TODO: remove any suppression during follow up PR to improve type safety.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -553,12 +555,7 @@ class ServiceObject<T, K extends BaseMetadata> extends EventEmitter {
         this.methods.setMetadata) ||
       {};
 
-    let url = `${this.baseUrl}/${this.id || this.name}`;
-    if (isBucket(this.parent)) {
-      // TODO: remove any suppression during follow up PR to improve type safety.
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      url = `${this.parent.baseUrl}/${(this.parent as any).name}${url}`;
-    }
+    const url = this.#buildRequestUrl(true);
 
     const body = Object.assign({}, methodConfig.reqOpts?.body, metadata);
 
@@ -596,6 +593,32 @@ class ServiceObject<T, K extends BaseMetadata> extends EventEmitter {
       this.metadata = resp.data!;
       return [this.metadata] as SetMetadataResponse<K>;
     });
+  }
+
+  #buildRequestUrl(fallbackToName = false): string {
+    const rawId = fallbackToName
+      ? this.id !== undefined
+        ? this.id
+        : this.name
+      : this.id;
+    const encodedId = PRE_ENCODED_IDS.has(this)
+      ? validatePreEncodedPathSegment(rawId, 'resource ID')
+      : encodePathSegment(rawId, 'resource ID');
+
+    let url = `${this.baseUrl}/${encodedId}`;
+    if (isBucket(this.parent)) {
+      const parentBucket = this.parent as Bucket;
+      const rawParentId =
+        parentBucket.id !== undefined ? parentBucket.id : parentBucket.name;
+      const encodedParentId = encodePathSegment(
+        rawParentId,
+        'bucket name',
+        'A bucket name is needed to use Cloud Storage.',
+      );
+      url = `${this.parent.baseUrl}/${encodedParentId}${url}`;
+    }
+
+    return url;
   }
 }
 
