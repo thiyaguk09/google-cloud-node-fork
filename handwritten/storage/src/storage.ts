@@ -20,7 +20,6 @@ import {Bucket, BucketMetadata} from './bucket.js';
 import {Channel} from './channel.js';
 import {File} from './file.js';
 import {
-  isCustomEndpoint,
   normalize,
   PROTOCOL_REGEX,
   resolveConfiguredUniverseDomain,
@@ -685,14 +684,6 @@ export class Storage {
   name = '';
   baseUrl = '';
 
-  /**
-   * @private
-   * @internal
-   */
-  get showCustomEndpointHint(): boolean {
-    return this.storageTransport?.showCustomEndpointHint ?? false;
-  }
-
   getBucketsStream(): Readable {
     // placeholder body, overwritten in constructor
     return new Readable();
@@ -824,8 +815,8 @@ export class Storage {
    *     topic prefixes for non-default universes; configure `universeDomain` or
    *     `GOOGLE_CLOUD_UNIVERSE_DOMAIN` instead).
    * @property {string} [universeDomain = googleapis.com] The default service domain for a given Cloud universe.
-   *     If omitted, falls back to the `GOOGLE_CLOUD_UNIVERSE_DOMAIN` environment variable,
-   *     and then `'googleapis.com'`.
+   *     If omitted, falls back to the `GOOGLE_CLOUD_UNIVERSE_DOMAIN` environment variable
+   *     (if set to a non-empty value), and then `'googleapis.com'`.
    * @property {boolean} [useAuthWithCustomEndpoint = false] Controls whether or not to use authentication when using a custom endpoint.
    * @property {Crc32cGeneratorCallback} [callback] A function that generates a CRC32C Validator. Defaults to {@link CRC32C}
    */
@@ -899,11 +890,10 @@ export class Storage {
     const configuredUniverse = resolveConfiguredUniverseDomain(
       options.universeDomain,
     );
-    const universe = configuredUniverse || DEFAULT_UNIVERSE;
+    const universe = configuredUniverse ?? DEFAULT_UNIVERSE;
 
     let apiEndpoint = `https://storage.${universe}`;
     this.projectId = options.projectId;
-    let hasCustomApiEndpoint = false;
 
     // Note: EMULATOR_HOST is an experimental configuration variable. Use apiEndpoint instead.
     const EMULATOR_HOST = process.env.STORAGE_EMULATOR_HOST;
@@ -912,12 +902,9 @@ export class Storage {
       this.customEndpoint = true;
     }
 
-    if (options.apiEndpoint) {
-      if (options.apiEndpoint !== apiEndpoint) {
-        apiEndpoint = sanitizeEndpoint(options.apiEndpoint);
-        this.customEndpoint = true;
-      }
-      hasCustomApiEndpoint = isCustomEndpoint(apiEndpoint, universe);
+    if (options.apiEndpoint && options.apiEndpoint !== apiEndpoint) {
+      apiEndpoint = sanitizeEndpoint(options.apiEndpoint);
+      this.customEndpoint = true;
     }
 
     options = Object.assign({}, options, {apiEndpoint});
@@ -982,9 +969,6 @@ export class Storage {
     this.storageTransport = new StorageTransport({
       ...config,
       ...options,
-      showCustomEndpointHint: Boolean(
-        !configuredUniverse && hasCustomApiEndpoint,
-      ),
       universeDomain: configuredUniverse,
       interceptors: this.interceptors,
     });
